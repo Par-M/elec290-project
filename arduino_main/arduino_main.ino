@@ -222,6 +222,7 @@ static void printHelp() {
     Serial.println(F("  SEND <text>"));
     Serial.println(F("  WIFI ON|OFF|STATUS"));
     Serial.println(F("  SELFTEST"));
+    Serial.println(F("  IRTX / IRRX   (IR hardware test)"));
 }
 
 static void printStatus() {
@@ -319,6 +320,31 @@ static void processLine(char *line) {
             }
 #endif
         }
+    } else if (strcmp_P(cmd, PSTR("IRTX")) == 0) {
+        // Debug: hold the 38 kHz carrier on for 3 s, long enough to see with a
+        // phone camera or for the other board's IRRX to detect.
+        phy.disableRx();                   // don't "hear" ourselves
+        tone(PHY_TX_PIN, PHY_CARRIER_HZ);
+        Serial.println(F("IRTX ON 3s"));
+        delay(3000);
+        noTone(PHY_TX_PIN);
+        phy.enableRx();
+        Serial.println(F("IRTX OFF"));
+    } else if (strcmp_P(cmd, PSTR("IRRX")) == 0) {
+        // Debug: sample the receiver pin for 5 s. The TSOP output is HIGH when
+        // idle and LOW while it sees a 38 kHz carrier.
+        Serial.println(F("IRRX LISTENING 5s"));
+        uint32_t lowSamples = 0, samples = 0, changes = 0;
+        int last = digitalRead(PHY_RX_PIN);
+        uint32_t start = millis();
+        while (millis() - start < 5000UL) {
+            int v = digitalRead(PHY_RX_PIN);
+            if (v != last) { changes++; last = v; }
+            if (v == LOW) lowSamples++;
+            samples++;
+        }
+        Serial.print(F("IRRX LOW ")); Serial.print((100UL * lowSamples) / samples);
+        Serial.print(F("% CHANGES ")); Serial.println(changes);
     } else if (strcmp_P(cmd, PSTR("SELFTEST")) == 0 || strcmp_P(cmd, PSTR("TEST")) == 0) {
         Serial.println(selfTestCrypto() ? F("SELFTEST PASS") : F("SELFTEST FAIL"));
     } else {
