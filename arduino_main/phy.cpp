@@ -204,11 +204,9 @@ uint8_t PHY::recv(uint8_t *buf, uint8_t maxLen) {
 //   LONG  ≈ 1000 µs : a direct mid-bit transition
 //   other           : noise -> reset decoder state
 //
-// Instead of storing decoded BITS, we append each decoded bit immediately to
-// a byte accumulator. When 8 bits are collected we append the byte to a small
-// static array. Then we scan those BYTES for the sync byte 0x7E and return the
-// bytes that follow it. The alternating preamble produces only 0x55/0xAA
-// bytes, so it can never be mistaken for 0x7E.
+// Decoded bits are shifted into an 8-bit window until it equals the sync byte
+// 0x7E; every bit after that is packed into bytes written straight to the
+// caller's buffer. The alternating preamble can never contain 0x7E.
 // ============================================================================
 uint8_t PHY::_manchesterDecode(uint8_t *buf, uint8_t maxLen) {
     uint16_t count;
@@ -226,16 +224,20 @@ uint8_t PHY::_manchesterDecode(uint8_t *buf, uint8_t maxLen) {
     const uint8_t LONG_LO  = 8;
     const uint8_t LONG_HI  = 12;
 
-    // Small scratch buffer in .bss (not on the stack). Only loop() calls this.
-    static uint8_t decoded[PHY_MAX_FRAME + 2];
-    uint8_t nDecoded = 0;
+    // Hunt for the sync byte BIT BY BIT, then assemble the following bits into
+    // bytes. Grouping into bytes first (and searching those) only works if the
+    // number of preamble bits we happened to catch is a multiple of 8, which
+    // depends on how many edges the TSOP missed while its AGC settled.
+    uint8_t nBytes = 0;
+    uint8_t shift = 0;          // last 8 bits seen, used to spot the sync byte
+    bool synced = false;
     uint8_t currentByte = 0;
     uint8_t bitsInByte = 0;
     bool needMid = false;
 
     // Skip edge[0]: its interval is measured from when the ISR was armed,
     // not from a real previous edge.
-    for (uint16_t i = 1; i < count; i++) {
+    for (uint16_t i = 1; i < count && nBytes < maxLen; i++) {
         uint8_t packed   = _edges[i];
         uint8_t interval = packed & EDGE_INTERVAL_MASK;
         uint8_t level    = (packed & EDGE_LEVEL_BIT) ? HIGH : LOW;
@@ -251,31 +253,24 @@ uint8_t PHY::_manchesterDecode(uint8_t *buf, uint8_t maxLen) {
         if (needMid || isLong) {
             // Mid-bit edge. The level AFTER it gives the bit value:
             // HIGH -> second half was a gap -> bit 1.
-            bool bit = (level == HIGH);
-            currentByte = (uint8_t)((currentByte << 1) | (bit ? 1 : 0));
+            uint8_t bit = (level == HIGH) ? 1 : 0;
+            needMid = false;
+            if (!synced) {
+                // The alternating preamble never contains 0x7E, so the first
+                // match is the real sync byte.
+                shift = (uint8_t)((shift << 1) | bit);
+                if (shift == PHY_SYNC_BYTE) synced = true;
+                continue;
+            }
+            currentByte = (uint8_t)((currentByte << 1) | bit);
             if (++bitsInByte == 8) {
-                if (nDecoded < sizeof(decoded)) decoded[nDecoded++] = currentByte;
+                buf[nBytes++] = currentByte;   // any trailing partial byte is ignored
                 currentByte = 0;
                 bitsInByte = 0;
             }
-            needMid = false;
         } else {
             needMid = true;    // SHORT boundary: mid-bit edge is next
         }
-    }
-
-    if (nDecoded == 0) return 0;   // any partial byte is ignored
-
-    // Find the sync byte, then copy the following bytes to the caller.
-    int syncEnd = -1;
-    for (int i = 0; i < (int)nDecoded; i++) {
-        if (decoded[i] == PHY_SYNC_BYTE) { syncEnd = i + 1; break; }
-    }
-    if (syncEnd < 0) return 0;
-
-    uint8_t nBytes = 0;
-    for (int pos = syncEnd; pos < (int)nDecoded && nBytes < maxLen; pos++) {
-        buf[nBytes++] = decoded[pos];
     }
     return nBytes;
 }
