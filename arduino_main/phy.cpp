@@ -111,16 +111,28 @@ void PHY::_carrierOff() { noTone(_txPin); }
 // Bit 1: carrier ON first half, OFF second half -> TSOP LOW then HIGH.
 // Bit 0: carrier OFF first half, ON second half -> TSOP HIGH then LOW.
 //
-// delayMicroseconds() handles the 500 µs half-cells. A few µs of timer jitter
-// is negligible compared with the decoder's ±250 µs tolerance.
+// Half-cells are timed against micros() on a fixed schedule, NOT with
+// delayMicroseconds(). delayMicroseconds() counts CPU cycles, and while the
+// carrier is on, tone()'s timer interrupt fires ~76,000 times a second and
+// steals those cycles, so "500 us" carrier-on halves ran far longer than the
+// carrier-off halves and the receiver misread short cells as long ones.
+// micros() keeps true time regardless, and the fixed schedule also absorbs
+// the time tone()/noTone() themselves take.
 // ============================================================================
+static uint32_t _halfDeadline;   // when the current half-cell ends, in micros()
+
+static void _waitHalf() {
+    _halfDeadline += PHY_HALF_BIT_US;
+    while ((int32_t)(micros() - _halfDeadline) < 0) { /* busy-wait */ }
+}
+
 void PHY::_sendBit(bool one) {
     if (one) {
-        _carrierOn();  delayMicroseconds(PHY_HALF_BIT_US);
-        _carrierOff(); delayMicroseconds(PHY_HALF_BIT_US);
+        _carrierOn();  _waitHalf();
+        _carrierOff(); _waitHalf();
     } else {
-        _carrierOff(); delayMicroseconds(PHY_HALF_BIT_US);
-        _carrierOn();  delayMicroseconds(PHY_HALF_BIT_US);
+        _carrierOff(); _waitHalf();
+        _carrierOn();  _waitHalf();
     }
 }
 
@@ -139,6 +151,8 @@ void PHY::send(const uint8_t *buf, uint8_t len) {
     // few microseconds of jitter, which is tiny compared with our 500 us
     // half-bit, so Manchester timing remains accurate.
     disableRx();
+
+    _halfDeadline = micros();   // start of the first half-cell
 
     // Preamble 0,1,0,1... lets the TSOP AGC settle (`i & 1` gives 0,1,0,1...).
     for (uint8_t i = 0; i < PHY_PREAMBLE_BITS; i++)
