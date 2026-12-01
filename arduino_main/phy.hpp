@@ -14,8 +14,8 @@
 // --------
 //   TX  D9  — drives the IR LED through a resistor. We generate the required
 //             38 kHz square wave with Arduino's tone() function, which works
-//             on both AVR boards. tone() uses a hardware timer internally, so
-//             the carrier stays accurate while the CPU does other work.
+//             on both AVR boards. tone() uses a timer INTERRUPT to toggle the
+//             pin, so global interrupts must stay enabled while it runs.
 //             noTone() stops it and drives the pin LOW (LED off).
 //
 //   RX  D2  — TSOP38238 demodulating receiver. Its output is ACTIVE-LOW:

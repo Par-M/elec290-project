@@ -132,8 +132,13 @@ void PHY::_sendByte(uint8_t b) {
 }
 
 void PHY::send(const uint8_t *buf, uint8_t len) {
-    disableRx();             // half-duplex: don't listen to our own LED
-    noInterrupts();          // keep timing precise during the whole frame
+    // Half-duplex: detach the receiver so we don't "hear" our own LED.
+    // Do NOT call noInterrupts() here. tone() generates the 38 kHz carrier by
+    // toggling D9 inside a timer ISR. If global interrupts are off, D9 stays
+    // constant and the other board never sees a carrier. The ISR adds only a
+    // few microseconds of jitter, which is tiny compared with our 500 us
+    // half-bit, so Manchester timing remains accurate.
+    disableRx();
 
     // Preamble 0,1,0,1... lets the TSOP AGC settle (`i & 1` gives 0,1,0,1...).
     for (uint8_t i = 0; i < PHY_PREAMBLE_BITS; i++)
@@ -148,7 +153,7 @@ void PHY::send(const uint8_t *buf, uint8_t len) {
 
     _carrierOff();           // end with the channel idle
 
-    interrupts();
+    // No interrupts() call is needed: global interrupts were never disabled.
 
     // Wait 3 ms: TSOP AGC recovers and our own receiver stops seeing echoes.
     delay(3);
