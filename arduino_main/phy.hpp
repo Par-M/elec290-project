@@ -56,6 +56,7 @@
 #define PHY_SYNC_BYTE       0x7E       // frame start delimiter after preamble
 #define PHY_MAX_FRAME       48         // max bytes per frame (packet is 47)
 #define PHY_FRAME_GAP_US    5000UL     // silence after last edge = frame complete
+#define PHY_DEBUG           1          // 1 = print a timing summary of every received frame
 
 // A class is a blueprint for an object that bundles DATA (the pins) with
 // FUNCTIONS that operate on that data.

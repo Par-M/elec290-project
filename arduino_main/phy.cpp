@@ -206,6 +206,32 @@ uint8_t PHY::recv(uint8_t *buf, uint8_t maxLen) {
 
     uint8_t decoded = _manchesterDecode(buf, maxLen);
 
+#if PHY_DEBUG
+    // Debug: what the receiver actually measured for this frame. Intervals are
+    // in 100 us units: a healthy frame shows almost everything at ~5 (short)
+    // and ~10 (long). Anything else means the bit timing is off.
+    if (count > 20) {
+        uint8_t hist[17] = {0};   // units 0..15, plus 16 = "16 or more"
+        for (uint16_t i = 1; i < count; i++) {
+            uint8_t u = _edges[i] & EDGE_INTERVAL_MASK;
+            if (u > 16) u = 16;
+            if (hist[u] < 255) hist[u]++;
+        }
+        Serial.print(F("PHY edges=")); Serial.print(count);
+        Serial.print(F(" bytes=")); Serial.print(decoded);
+        Serial.print(F(" |"));
+        for (uint8_t u = 0; u <= 16; u++) {
+            if (!hist[u]) continue;
+            Serial.print(' '); Serial.print(u); Serial.print(':'); Serial.print(hist[u]);
+        }
+        Serial.print(F(" | hdr"));
+        for (uint8_t i = 0; i < decoded && i < 7; i++) {
+            Serial.print(' '); if (buf[i] < 0x10) Serial.print('0'); Serial.print(buf[i], HEX);
+        }
+        Serial.println();
+    }
+#endif
+
     enableRx();   // reset edge buffer and re-arm the ISR
     return decoded;
 }
