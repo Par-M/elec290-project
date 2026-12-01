@@ -156,9 +156,9 @@ void Communication::_sendFrame() {
     _txState = TX_WAIT_ACK;
 }
 
-void Communication::_fail() {
+void Communication::_fail(CommFail reason) {
     _txState = TX_IDLE;                   // free the engine for the next message
-    _event(COMM_TX_FAIL, _attempt);       // report to the host
+    _event(COMM_TX_FAIL, reason);         // report to the host
 }
 
 // ---------------------------------------------------------------------------
@@ -314,7 +314,7 @@ void Communication::tick() {
     if (_txState == TX_PENDING) {
         // Give up if the medium has been busy too many times in a row.
         if (_busyCount >= CFG_MAX_CHANNEL_BUSY) {
-            _fail();
+            _fail(FAIL_CHANNEL_BUSY);
             return;
         }
         if (!_link->channelClear()) {
@@ -330,7 +330,7 @@ void Communication::tick() {
     // TX_WAIT_ACK: _pollRx() at the top may already have completed this send.
     if (_txState == TX_WAIT_ACK && (int32_t)(millis() - _deadline) >= 0) {
         if (_attempt >= CFG_MAX_RETRIES) {
-            _fail();                      // out of attempts
+            _fail(FAIL_NO_ACK);           // out of attempts
         } else {
             _attempt++;
             _deadline = millis() + _randomBackoff();

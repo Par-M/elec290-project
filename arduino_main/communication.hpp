@@ -38,11 +38,17 @@
 enum CommEvent : uint8_t {
     COMM_TX_START = 1,   // a frame was just sent; code = attempt number (0 = first)
     COMM_TX_OK,          // a valid ACK arrived; code = number of attempts - 1
-    COMM_TX_FAIL,        // all attempts failed; code = last attempt number
+    COMM_TX_FAIL,        // message not delivered; code = one of the CommFail values
     COMM_RX_OK,          // a valid message arrived; code = plaintext length
     COMM_RX_REJECT,      // a frame was dropped; code = one of the CommReject values
     COMM_WIFI_UP,        // the Wi-Fi fallback was connected
     COMM_WIFI_DOWN,      // the Wi-Fi fallback was disconnected
+};
+
+// Why a SEND failed. Reported as the code of COMM_TX_FAIL.
+enum CommFail : uint8_t {
+    FAIL_NO_ACK = 1,      // frame was sent every attempt but no valid ACK came back
+    FAIL_CHANNEL_BUSY,    // listen-before-talk kept seeing IR, so we gave up sending
 };
 
 // Reasons a received frame can be rejected WITHOUT being delivered.
@@ -122,7 +128,7 @@ private:
     void _loadEpoch();                    // read/increment the boot counter in EEPROM
     void _saveEpoch(uint16_t epoch);      // write it back
     uint32_t _randomBackoff() const;      // random delay in milliseconds
-    void _fail();                         // give up and report failure
+    void _fail(CommFail reason);          // give up and report why
     void _event(CommEvent event, uint16_t code) const
         { if (_onEvent) _onEvent(event, code); }  // call callback only if registered
 

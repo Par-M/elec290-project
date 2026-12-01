@@ -119,7 +119,13 @@ static void onEvent(CommEvent event, uint16_t code) {
             flashLed(LED_GREEN, 300);
             break;
         case COMM_TX_FAIL:
-            Serial.println(F("TX FAIL"));
+            if (code == FAIL_CHANNEL_BUSY) {
+                Serial.println(F("TX FAIL: COULD NOT SEND (channel busy - receiver keeps seeing IR)"));
+            } else {
+                Serial.print(F("TX FAIL: NO ACK after "));
+                Serial.print((unsigned int)(CFG_MAX_RETRIES + 1));
+                Serial.println(F(" attempts (peer did not reply)"));
+            }
             flashLed(LED_RED, 600);
             break;
         case COMM_RX_OK:
