@@ -1,0 +1,5 @@
+# Same text three times. All three should arrive: each gets a new counter,
+# so none is mistaken for a replay.
+SEND same
+SEND same
+SEND same

@@ -1,0 +1,4 @@
+# Basic link test. Expect: sender "TX OK", receiver "RECV <text>".
+SEND hi
+SEND hello
+SEND test123

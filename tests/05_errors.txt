@@ -1,0 +1,11 @@
+# Input errors. Nothing is transmitted for these.
+# Expect, in order:
+#   USAGE: SEND <text>
+#   TOO LONG (max 24 bytes)
+#   UNKNOWN COMMAND - type HELP
+SEND
+SEND abcdefghijklmnopqrstuvwxy
+hello
+# BUSY test: send these two back to back, the second should print BUSY.
+SEND one
+SEND two

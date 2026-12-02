@@ -1,0 +1,5 @@
+# Special characters. "~" is 0x7E, the same byte as the IR sync marker.
+SEND ~~~~
+SEND hello world
+SEND 0123456789
+SEND !@#$%^&*()

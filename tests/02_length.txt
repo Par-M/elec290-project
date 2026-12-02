@@ -1,0 +1,9 @@
+# Length sweep: 4, 8, 12, 16, 20, 24 characters (24 is the maximum).
+# Messages above ~16 characters may overflow the receiver's 512-edge buffer
+# (MAX_EDGES in phy.cpp) and fail with RX REJECT 1/4 or NO ACK.
+SEND abcd
+SEND abcdefgh
+SEND abcdefghijkl
+SEND abcdefghijklmnop
+SEND abcdefghijklmnopqrst
+SEND abcdefghijklmnopqrstuvwx
