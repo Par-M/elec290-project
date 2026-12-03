@@ -1,0 +1,6 @@
+.venv/
+received/
+__pycache__/
+run.bat
+run.sh
+settings.json
