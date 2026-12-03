@@ -10,35 +10,43 @@
 // automatically when the RX pin changes state. It must be very fast.
 //
 // MEMORY-SAVING DESIGN (critical on the Uno R3's 2 KB of SRAM):
-// Each edge is stored in ONE BYTE, not a 16-bit word:
-//   bits 0..6 = time since previous edge in units of 100 µs (0..12700 µs)
-//   bit 7     = pin level AFTER the edge (1 = HIGH, 0 = LOW)
+// The decoder only needs to know whether each gap was SHORT (~500 us),
+// LONG (~1000 us) or neither, plus the pin level after the edge. So the ISR
+// classifies the gap itself and stores each edge in HALF A BYTE (a nibble):
+//   bits 0..1 = class (EDGE_NOISE / EDGE_SHORT / EDGE_LONG)
+//   bit 2     = pin level AFTER the edge (1 = HIGH, 0 = LOW)
+// Two edges share each byte, so 512 bytes hold 1024 edges.
 //
-// A half-bit is 500 µs = 5 units; a full bit is 1000 µs = 10 units. These
-// small numbers give plenty of tolerance for clock jitter. The 100 µs scale
-// is fine because our decoder only distinguishes ~500 µs from ~1000 µs.
-//
-// MAX_EDGES = 512. A full 47-byte packet is 24+8+47*8 = 408 Manchester bits.
-// Every bit has a mid-bit edge, and a second edge appears at the boundary when
-// two adjacent bits are equal. With random ciphertext that averages ~1.5 edges
-// per bit, i.e. ~600 edges for a FULL packet. So 512 is comfortable for short
-// messages but a maximum-length payload can overflow the buffer. Do NOT shrink
-// this further: the real fix for full-length messages is a streaming decoder
-// that decodes inside the ISR instead of storing edges. The exact frame gap is
-// still tracked by a separate 32-bit timestamp.
+// A full 47-byte packet is 24+8+47*8 = 408 Manchester bits. Every bit has a
+// mid-bit edge, plus a boundary edge when two adjacent bits are equal, so the
+// worst case is 816 edges (~600 for typical ciphertext). 1024 covers it.
 //
 // `static` = private to this .cpp. `volatile` = "may change inside an interrupt;
 // never cache in a register". The buffers are global because an ISR cannot
 // easily receive a `this` pointer, and there is only one receiver.
 // ============================================================================
-#define MAX_EDGES          512
-#define EDGE_LEVEL_BIT     0x80
-#define EDGE_INTERVAL_MASK 0x7F
-#define EDGE_SCALE_US      100UL
+#define MAX_EDGES      1024
+#define EDGE_NOISE     0
+#define EDGE_SHORT     1
+#define EDGE_LONG      2
+#define EDGE_CLASS     0x3
+#define EDGE_LEVEL_BIT 0x4
 
-static volatile uint8_t _edges[MAX_EDGES];
+// Gap limits in us. SHORT ~500 us -> 300..799, LONG ~1000 us -> 800..1299.
+// The split at 800 gives the decoder plenty of timing tolerance.
+#define SHORT_MIN_US   300UL
+#define LONG_MIN_US    800UL
+#define LONG_MAX_US    1300UL
+
+static volatile uint8_t  _edges[MAX_EDGES / 2];
 static volatile uint16_t _edgeCount  = 0;
 static volatile uint32_t _lastEdgeUs = 0;
+
+#if PHY_DEBUG
+// Raw gap lengths in 100 us units (0..15, 16 = "16 or more") for the debug
+// line in recv(). The edge buffer no longer keeps the exact timings.
+static volatile uint8_t _hist[17];
+#endif
 
 // The ISR cannot capture `this`, so keep the RX pin number in a global too.
 static uint8_t _rxPinISR = PHY_RX_PIN;
@@ -49,16 +57,27 @@ static void TSOP_ISR() {
     uint32_t interval = now - _lastEdgeUs;
     uint16_t idx      = _edgeCount;
     if (idx < MAX_EDGES) {
-        // Convert µs to 100 µs units, clamped to 7 bits so the level bit is
-        // never overwritten. Long gaps (noise) simply store as 127.
-        uint16_t units = (uint16_t)(interval / EDGE_SCALE_US);
-        if (units > EDGE_INTERVAL_MASK) units = EDGE_INTERVAL_MASK;
-        uint8_t packed = (uint8_t)units;
-        if (digitalRead(_rxPinISR) == HIGH) packed |= EDGE_LEVEL_BIT;
-        _edges[idx] = packed;
-        _edgeCount  = idx + 1;
+        uint8_t nib = EDGE_NOISE;
+        if (interval >= SHORT_MIN_US && interval < LONG_MIN_US)     nib = EDGE_SHORT;
+        else if (interval >= LONG_MIN_US && interval < LONG_MAX_US) nib = EDGE_LONG;
+        if (digitalRead(_rxPinISR) == HIGH) nib |= EDGE_LEVEL_BIT;
+        // Even edges take the low nibble (and clear the stale high one),
+        // odd edges fill the high nibble of the same byte.
+        if (idx & 1) _edges[idx >> 1] |= (uint8_t)(nib << 4);
+        else         _edges[idx >> 1]  = nib;
+        _edgeCount = idx + 1;
+#if PHY_DEBUG
+        uint8_t u = (interval >= 1600UL) ? 16 : (uint8_t)(interval / 100UL);
+        if (_hist[u] < 255) _hist[u]++;
+#endif
     }
     _lastEdgeUs = now;
+}
+
+// Read edge i back out of the packed buffer.
+static inline uint8_t _edgeAt(uint16_t i) {
+    uint8_t b = _edges[i >> 1];
+    return (i & 1) ? (b >> 4) : (b & 0x0F);
 }
 
 // ============================================================================
@@ -88,6 +107,9 @@ void PHY::enableRx() {
     noInterrupts();          // critical section: update shared variables safely
     _edgeCount  = 0;
     _lastEdgeUs = micros();
+#if PHY_DEBUG
+    memset((void *)_hist, 0, sizeof(_hist));
+#endif
     interrupts();
     attachInterrupt(digitalPinToInterrupt(_rxPin), TSOP_ISR, CHANGE);
 }
@@ -210,19 +232,14 @@ uint8_t PHY::recv(uint8_t *buf, uint8_t maxLen) {
     // Debug: what the receiver actually measured for this frame. Intervals are
     // in 100 us units: a healthy frame shows almost everything at ~5 (short)
     // and ~10 (long). Anything else means the bit timing is off.
+    // edges=1024 means the buffer filled and the frame was cut short.
     if (count > 20) {
-        uint8_t hist[17] = {0};   // units 0..15, plus 16 = "16 or more"
-        for (uint16_t i = 1; i < count; i++) {
-            uint8_t u = _edges[i] & EDGE_INTERVAL_MASK;
-            if (u > 16) u = 16;
-            if (hist[u] < 255) hist[u]++;
-        }
         Serial.print(F("PHY edges=")); Serial.print(count);
         Serial.print(F(" bytes=")); Serial.print(decoded);
         Serial.print(F(" |"));
         for (uint8_t u = 0; u <= 16; u++) {
-            if (!hist[u]) continue;
-            Serial.print(' '); Serial.print(u); Serial.print(':'); Serial.print(hist[u]);
+            if (!_hist[u]) continue;
+            Serial.print(' '); Serial.print(u); Serial.print(':'); Serial.print(_hist[u]);
         }
         Serial.print(F(" | hdr"));
         for (uint8_t i = 0; i < decoded && i < 7; i++) {
@@ -239,7 +256,7 @@ uint8_t PHY::recv(uint8_t *buf, uint8_t maxLen) {
 // ============================================================================
 // Manchester decoder
 //
-// Classifying intervals (H = 500 µs, tolerance ±250 µs):
+// Intervals were already classified by the ISR (H = 500 µs):
 //   SHORT ≈ 500 µs  : a boundary between bits; mid-bit edge comes next
 //   LONG  ≈ 1000 µs : a direct mid-bit transition
 //   other           : noise -> reset decoder state
@@ -256,14 +273,6 @@ uint8_t PHY::_manchesterDecode(uint8_t *buf, uint8_t maxLen) {
 
     if (count < 4) return 0;
 
-    // Thresholds in 100 µs units (see EDGE_SCALE_US above):
-    //   SHORT ~500 µs -> 3..7 units, LONG ~1000 µs -> 8..12 units.
-    // The gap between 7 and 8 gives the decoder plenty of timing tolerance.
-    const uint8_t SHORT_LO = 3;
-    const uint8_t SHORT_HI = 7;
-    const uint8_t LONG_LO  = 8;
-    const uint8_t LONG_HI  = 12;
-
     // Hunt for the sync byte BIT BY BIT, then assemble the following bits into
     // bytes. Grouping into bytes first (and searching those) only works if the
     // number of preamble bits we happened to catch is a multiple of 8, which
@@ -278,12 +287,11 @@ uint8_t PHY::_manchesterDecode(uint8_t *buf, uint8_t maxLen) {
     // Skip edge[0]: its interval is measured from when the ISR was armed,
     // not from a real previous edge.
     for (uint16_t i = 1; i < count && nBytes < maxLen; i++) {
-        uint8_t packed   = _edges[i];
-        uint8_t interval = packed & EDGE_INTERVAL_MASK;
-        uint8_t level    = (packed & EDGE_LEVEL_BIT) ? HIGH : LOW;
+        uint8_t nib   = _edgeAt(i);
+        uint8_t level = (nib & EDGE_LEVEL_BIT) ? HIGH : LOW;
 
-        bool isShort = (interval >= SHORT_LO && interval <= SHORT_HI);
-        bool isLong  = (interval >= LONG_LO  && interval <= LONG_HI);
+        bool isShort = (nib & EDGE_CLASS) == EDGE_SHORT;
+        bool isLong  = (nib & EDGE_CLASS) == EDGE_LONG;
 
         if (!isShort && !isLong) {
             needMid = false;   // noise: discard partial state

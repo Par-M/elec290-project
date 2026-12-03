@@ -38,8 +38,9 @@
 // MEMORY NOTE (important on the Uno R3)
 // -------------------------------------
 // The R3 has only 2 KB of SRAM. The receiver therefore does NOT store a large
-// array of bits. It stores edge intervals with the pin level packed into one
-// bit of each 16-bit word, and decodes bits directly into bytes. See phy.cpp.
+// array of bits. It stores each edge as a 3-bit nibble (short/long/noise gap
+// plus pin level), two per byte, and decodes bits directly into bytes.
+// See phy.cpp.
 //
 // LISTEN-BEFORE-TALK
 // ------------------
