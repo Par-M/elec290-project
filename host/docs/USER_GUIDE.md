@@ -114,6 +114,8 @@ Do this on **both** computers:
    - If the board reports the **other role**, the app warns you. Either press
      **Use Device X** or re-flash the board.
    - Your role and port are saved in `host/settings.json` for next time.
+   - Press **‹** at the left of the chat header to disconnect and return to this
+     screen, so you can pick a different board or role (the chat history is cleared).
 6. When both computers are connected, press **Test link** on one of them. It sends
    `ping from A` (or B). "Link OK - delivered" means the other board received
    the packet and sent back an ACK. The other computer shows the ping as a message.

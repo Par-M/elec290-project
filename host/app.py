@@ -64,6 +64,7 @@ CHAT_STYLE = f"""
 #chat, QScrollArea {{ background: #FAFAFA; border: none; }}
 #header {{ background: white; border-bottom: 1px solid {LINE}; }}
 #composer {{ background: white; border-top: 1px solid {LINE}; }}
+#back {{ background: transparent; padding: 0 0 3px 0; max-width: 22px; font-size: 28px; }}
 #avatar {{ background: #F7DDE3; color: {RED}; border-radius: 19px; }}
 #name {{ font-size: 16px; font-weight: 600; }}
 #sub {{ color: {MUTED}; font-size: 11px; }}
@@ -345,7 +346,10 @@ class ChatWindow(QWidget):
         self.link_btn = QPushButton("Test link", objectName="pill", clicked=self.link_clicked)
         names = QWidget()
         make_layout(QVBoxLayout, names, [self.peer, self.status, self.stats], spacing=1)
-        header_row = make_layout(QHBoxLayout, header, [self.avatar, names], (16, 10, 16, 10), 12)
+        back = QPushButton("‹", objectName="back", toolTip="Back to pairing", clicked=self.go_back)
+        back.setCursor(Qt.PointingHandCursor)
+        header_row = make_layout(QHBoxLayout, header, [back, self.avatar, names], (10, 10, 16, 10), 8)
+        header_row.setStretchFactor(names, 1)
         header_row.addWidget(self.link_btn)
 
         inner = QWidget(objectName="chat")
@@ -363,6 +367,23 @@ class ChatWindow(QWidget):
         make_layout(QHBoxLayout, composer, [attach, self.entry, self.send_btn], (12, 10, 12, 12), 8)
         make_layout(QVBoxLayout, page, [header, self.scroll, composer])
         return page
+
+    def go_back(self):
+        # Leave chat: close the port, forget the history and show pairing again.
+        self.drop_port()
+        while not self.outbox.empty():
+            self.outbox.get_nowait()
+        self.results.put("board disconnected")
+        while self.bubbles.count() > 1:
+            self.bubbles.takeAt(1).widget().setParent(None)
+        self.sent = self.failed = self.pending = self.rejected = 0
+        self.last, self.last_mine = "none", None
+        self.stitcher, self.receiver = link.Stitcher(), link.FileReceiver()
+        self.use_board.hide()
+        self.pair_msg.setText("")
+        self.fill_ports()
+        self.stack.setCurrentIndex(0)
+        self.update_status()
 
     def scroll_to_bottom(self, low, high):
         self.scroll.verticalScrollBar().setValue(high)
@@ -489,6 +510,8 @@ class ChatWindow(QWidget):
             self.results.get_nowait()
 
     def on_job(self, bubble, state, result):
+        if bubble.parent() is None:   # history was cleared by Back
+            return
         if state.startswith("chunk "):
             done, total = state[6:].split("/")
             bubble.set_progress(int(done), int(total))
